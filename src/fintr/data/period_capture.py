@@ -12,7 +12,11 @@ from pathlib import Path
 from typing import Any
 
 from fintr.data.brokerage_index import BrokerageResolutionStatus, LiveBrokerageIndex
-from fintr.data.models import LiveBrokerageRow, LiveBrokeragesResponse
+from fintr.data.models import (
+    BROKERAGES_PAYLOAD_ENCODINGS,
+    LiveBrokerageRow,
+    LiveBrokeragesResponse,
+)
 from fintr.data.period_composition import CompositionLineage
 from fintr.data.parsers.common import (
     MarketDataParseError,
@@ -109,6 +113,10 @@ class BrokerageDirectoryInfo:
     present: bool
     row_count: int
     index: LiveBrokerageIndex | None
+    # Wire encoding of ``get_brokerages`` ``event.data.data`` when the capture
+    # recorded it (``BROKERAGES_PAYLOAD_ENCODINGS``); None for captures saved
+    # before 2026-12-12, which did not record it (not a claim about the wire).
+    payload_encoding: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -285,8 +293,13 @@ def _brokerage_directory(packet: Mapping[str, Any], packet_schema: str) -> Broke
         raise PeriodCaptureError("invalid_capture_field: packet.brokerage_directory.row_count")
     if declared_row_count != len(rows):
         raise PeriodCaptureError("brokerage_directory_row_count_mismatch")
+    payload_encoding = directory.get("payload_encoding")
+    if payload_encoding is not None and payload_encoding not in BROKERAGES_PAYLOAD_ENCODINGS:
+        raise PeriodCaptureError("invalid_capture_field: packet.brokerage_directory.payload_encoding")
     index = LiveBrokerageIndex.from_response(LiveBrokeragesResponse(tuple(rows)))
-    return BrokerageDirectoryInfo(present=True, row_count=len(rows), index=index)
+    return BrokerageDirectoryInfo(
+        present=True, row_count=len(rows), index=index, payload_encoding=payload_encoding,
+    )
 
 
 def parse_period_capture(document: Any) -> PeriodCapture:

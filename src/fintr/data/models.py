@@ -386,6 +386,9 @@ class BrokerageDirectory:
     brokers: tuple[BrokerInfo, ...]
 
 
+BROKERAGES_PAYLOAD_ENCODINGS = ("embedded_json_string", "native_array")
+
+
 @dataclass(frozen=True, slots=True)
 class LiveBrokerageRow:
     """Candidate row accepted in one reported live response; text stays redacted."""
@@ -400,6 +403,13 @@ class LiveBrokeragesResponse:
     """Typed live rows; one accepted response is not a provider-wide guarantee."""
 
     rows: tuple[LiveBrokerageRow, ...]
+    # How ``event.data.data`` arrived on the wire; the rows are identical either
+    # way. The default is the encoding seen until 2026-10-16.
+    payload_encoding: str = "embedded_json_string"
+
+    def __post_init__(self) -> None:
+        if self.payload_encoding not in BROKERAGES_PAYLOAD_ENCODINGS:
+            raise ValueError("unsupported brokerages payload_encoding")
 
 
 @dataclass(frozen=True, slots=True)

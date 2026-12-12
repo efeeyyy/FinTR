@@ -1008,6 +1008,31 @@ class LiveSmokeTests(unittest.IsolatedAsyncioTestCase):
                     "--save-period-analysis-context",
                 ))
 
+    async def test_period_analysis_handoff_records_native_array_encoding(self):
+        results, requests = await self.period_analysis_case()
+        results = (
+            replace(results[0], normalized=replace(
+                results[0].normalized, payload_encoding="native_array",
+            )),
+            *results[1:],
+        )
+        code, output, _ = await self.run_smoke(
+            results,
+            requests=requests,
+            argv=(
+                "--allow-session-takeover", "--emit-period-analysis-context",
+                "--symbol", "AKFIS", "--start-date", "2026-09-14",
+                "--end-date", "2026-09-23",
+            ),
+            sent_request_types=smoke.PERIOD_ANALYSIS_REQUEST_TYPES,
+        )
+        self.assertEqual(code, 0)
+        packet_text = output.split(smoke.PERIOD_ANALYSIS_CONTEXT_BEGIN + "\n", 1)[1]
+        packet_text = packet_text.split("\n" + smoke.PERIOD_ANALYSIS_CONTEXT_END, 1)[0]
+        directory = json.loads(packet_text)["brokerage_directory"]
+        self.assertEqual(directory["payload_encoding"], "native_array")
+        self.assertEqual(directory["row_count"], 1)
+
     async def test_period_analysis_handoff_emits_complete_compact_safe_packet(self):
         results, requests = await self.period_analysis_case()
         code, output, _ = await self.run_smoke(
@@ -1035,6 +1060,7 @@ class LiveSmokeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(packet["schema"], "fintr_period_analysis_handoff_v2")
         directory = packet["brokerage_directory"]
         self.assertEqual(directory["source_event"], "brokerages_data")
+        self.assertEqual(directory["payload_encoding"], "embedded_json_string")
         self.assertEqual(directory["row_count"], 1)
         self.assertEqual(directory["rows"], [{
             "code": "SYNTH-CODE-001",

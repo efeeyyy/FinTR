@@ -210,6 +210,7 @@ def build_live_analysis_context(
             "source": "brokerages_data",
             "dated": False,
             "directory_rows": len(evidence.brokerages.rows),
+            "payload_encoding": evidence.brokerages.payload_encoding,
             "used_only_for_exact_code_matches": True,
         },
         "akd": {
