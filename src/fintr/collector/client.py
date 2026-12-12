@@ -82,7 +82,7 @@ _ANALYSIS_ROW_FIELDS = {
     "metadata": frozenset({"retail_pct", "institutional_pct", "investor_count"}),
 }
 _BROKERAGES_FIELD_PATH = re.compile(
-    r"^event\.data\.data_json(?:\[[0-9]{1,8}\])?"
+    r"^event\.data\.data(?:_json)?(?:\[[0-9]{1,8}\])?"
     r"(?:\.(?:code|title|short_title))?$"
 )
 _SAFE_EXPECTED_KINDS = frozenset({"present", "string", "number", "object", "array", "date", "null"})

@@ -110,6 +110,30 @@ class BrokerageDiagnosticTests(unittest.IsolatedAsyncioTestCase):
         ):
             self.assertNotIn(private, output)
 
+    async def test_native_array_row_failure_reports_row_shape_without_values(self):
+        event = {
+            "type": "brokerages_data",
+            "data": {"data": [{"id": 7, "name": "PRIVATE_NAME"}]},
+        }
+        connection = FakeConnection(('{"type":"welcome"}', json.dumps(event)))
+        diagnostics = []
+        collector = _collector(connection, diagnostics)
+
+        with self.assertRaises(CollectorConnectionError) as captured:
+            await collector.collect((build_brokerages_request(),))
+
+        diagnostic = diagnostics[0]
+        self.assertEqual(diagnostic.category, "missing_field")
+        self.assertEqual(diagnostic.field_path, "event.data.data[index].code")
+        self.assertEqual(diagnostic.shape_summary, (
+            "event.data=object{data:array,results:missing,date:missing}",
+            "event.data.data=array",
+            "event.data.data.length=1",
+            "event.data.data[0]=object{code:missing,title:missing,short_title:missing}",
+            "event.data.data[0].extra_keys=id:number,name:string",
+        ))
+        self.assertNotIn("PRIVATE_NAME", repr(diagnostic) + str(captured.exception))
+
     async def test_non_brokerages_parse_error_has_no_brokerage_shape_summary(self):
         connection = FakeConnection((
             '{"type":"welcome"}', '{"type":"depth_update","data":null}',

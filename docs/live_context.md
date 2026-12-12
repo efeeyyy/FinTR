@@ -107,6 +107,25 @@ tarihsiz, yalnız tam kod eşleşmesiyle kullanılan kabul edilmiş kurum
 satırlarını (`code`, `title`, `short_title`) taşır; paket şeması bu nedenle
 `fintr_period_analysis_handoff_v2`'dir.
 
+**`get_brokerages` yanıt kodlaması (2026-12-12 gözlemi).** 2026-10-16'ya kadar
+`event.data.data` satır dizisini içeren gömülü bir JSON *string*'iydi; canlı smoke
+2026-12-12'de aynı alanın yerel (native) bir JSON dizisi olarak geldiğini
+bildirdi (`event.data` nesnesi: `data:array`, `results`/`date` yok). Parser artık
+ikisini de kabul eder ve hangisinin görüldüğünü `LiveBrokeragesResponse.payload_encoding`
+(`embedded_json_string` | `native_array`) alanında tutar; paket
+`brokerage_directory.payload_encoding` olarak yazar. Alan paket hash'ine dahildir;
+bu alandan önce kaydedilmiş yakalamalarda yoktur ve aynen yüklenir (kodlama
+"kaydedilmedi" demektir, tel biçimi hakkında iddia değildir). Native dizide
+satır sayısı en çok 2048'dir (string yolundaki 65.536 karakter sınırının teorik
+en çok 1.638 satırına denk); her satır eskisi gibi `code`, `title`, `short_title`
+string'lerini ister, aksi halde `event.data.data[i].<alan>` yoluyla kapalı
+başarısızlık verilir. Yeni satır anahtarlarının farklı olup olmadığı **doğrulanmadı**:
+başarısız native satırda tanılama yalnız anahtar türlerini (ve güvenli, küçük harfli
+anahtar adlarını; değer yok) `event.data.data[i].extra_keys=` olarak bildirir.
+`akd_data`, `custody_analysis_data` ve `custodian_diff_data` ayrıştırıcılarında
+gömülü-JSON-string çözme adımı yoktur; bu üç yanıt için kodlama değişikliği
+varsayılmadı.
+
 Yerel gönderim sembol/tarih provenance'ı, sunucunun echo ettiği sembol/tarih ve
 `actual_from` ayrı gösterilir. `get_akd` yanıtı sembol ve dönem echo etmez;
 yerel istek bu nedenle sunucu doğrulaması gibi sunulmaz. Günlük analizde

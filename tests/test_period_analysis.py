@@ -720,6 +720,34 @@ class BrokerageDirectoryLabelTests(unittest.TestCase):
         self.assertIn("BBB", unmatched_labels)
         self.assertEqual(unmatched_labels["BBB"]["status"], "unresolved")
 
+    def test_v2_capture_without_payload_encoding_loads_unchanged(self):
+        capture = parse_period_capture(_capture(_v2_packet()))
+        self.assertIsNone(capture.brokerage_directory.payload_encoding)
+
+    def test_v2_capture_records_each_payload_encoding_in_hashed_packet(self):
+        hashes = set()
+        for encoding in ("embedded_json_string", "native_array"):
+            packet = _v2_packet()
+            packet["brokerage_directory"]["payload_encoding"] = encoding
+            document = _capture(packet)
+            capture = parse_period_capture(document)
+            self.assertEqual(capture.brokerage_directory.payload_encoding, encoding)
+            self.assertEqual(capture.brokerage_directory.row_count, 3)
+            hashes.add(capture.packet_sha256)
+            # The recorded encoding is covered by the packet hash.
+            tampered = copy.deepcopy(document)
+            other = "native_array" if encoding == "embedded_json_string" else "embedded_json_string"
+            tampered["packet"]["brokerage_directory"]["payload_encoding"] = other
+            with self.assertRaisesRegex(PeriodCaptureError, "packet_hash_mismatch"):
+                parse_period_capture(tampered)
+        self.assertEqual(len(hashes), 2)
+
+    def test_v2_unknown_payload_encoding_is_rejected(self):
+        packet = _v2_packet()
+        packet["brokerage_directory"]["payload_encoding"] = "csv"
+        with self.assertRaisesRegex(PeriodCaptureError, "payload_encoding"):
+            parse_period_capture(_capture(packet))
+
     def test_v2_directory_row_count_mismatch_is_rejected(self):
         packet = _v2_packet()
         packet["brokerage_directory"]["row_count"] = 99

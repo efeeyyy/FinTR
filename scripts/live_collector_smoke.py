@@ -1320,6 +1320,7 @@ def _period_analysis_packet(
                 "not_ultimate_investor"
             ),
             "source_event": "brokerages_data",
+            "payload_encoding": brokerages.payload_encoding,
             "row_count": len(brokerages.rows),
             "rows": [
                 {

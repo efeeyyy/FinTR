@@ -11,6 +11,8 @@ from fintr.collector.dispatcher import EventDispatcher
 from fintr.data.models import BrokerageDirectory, LiveBrokeragesResponse
 from fintr.data.parsers.brokerages_live import (
     MAX_EMBEDDED_JSON_CHARS,
+    MAX_NATIVE_ARRAY_ROWS,
+    brokerage_shape_summary,
     parse_live_brokerages_data,
 )
 from fintr.data.parsers.common import FieldTypeError, MissingFieldError
@@ -163,6 +165,133 @@ class LiveBrokeragesContractTests(unittest.TestCase):
         self.assertIn("event.data.data_json=array", error.shape_summary)
         for private in ("PRIVATE_CODE", "PRIVATE_TITLE"):
             self.assertNotIn(private, " ".join(error.shape_summary) + str(error))
+
+
+def native_event_for(rows) -> dict:
+    event = copy.deepcopy(LIVE_EVENT)
+    event["data"]["data"] = rows
+    return event
+
+
+GOOD_ROW = {"code": "SYNTH", "title": "Synthetic", "short_title": "Syn"}
+
+
+class NativeArrayBrokeragesTests(unittest.TestCase):
+    def test_string_path_records_embedded_json_string_encoding(self):
+        parsed = parse_live_brokerages_data(live_event_for(json.dumps([GOOD_ROW])))
+        self.assertEqual(parsed.payload_encoding, "embedded_json_string")
+        self.assertEqual(parsed.rows[0].code, "SYNTH")
+
+    def test_native_array_parses_same_rows_and_records_encoding(self):
+        parsed = parse_live_brokerages_data(native_event_for([GOOD_ROW, GOOD_ROW]))
+        self.assertEqual(parsed.payload_encoding, "native_array")
+        self.assertEqual(len(parsed.rows), 2)
+        string_parsed = parse_live_brokerages_data(
+            live_event_for(json.dumps([GOOD_ROW, GOOD_ROW]))
+        )
+        self.assertEqual(parsed.rows, string_parsed.rows)
+
+    def test_native_array_dispatches_as_live_response(self):
+        frame = json.dumps(native_event_for([GOOD_ROW]))
+        result = EventDispatcher().dispatch_frame(frame)
+        self.assertIsInstance(result.normalized, LiveBrokeragesResponse)
+        self.assertEqual(result.normalized.payload_encoding, "native_array")
+
+    def test_empty_native_array_is_accepted(self):
+        parsed = parse_live_brokerages_data(native_event_for([]))
+        self.assertEqual((parsed.rows, parsed.payload_encoding), ((), "native_array"))
+
+    def test_native_row_missing_and_mistyped_fields_have_precise_paths(self):
+        for field in ("code", "title", "short_title"):
+            row = {key: value for key, value in GOOD_ROW.items() if key != field}
+            with self.subTest(missing=field):
+                with self.assertRaises(MissingFieldError) as captured:
+                    parse_live_brokerages_data(native_event_for([GOOD_ROW, row]))
+                error = captured.exception
+                self.assertEqual(error.field_path, f"event.data.data[1].{field}")
+                self.assertEqual(
+                    _safe_field_path(error, "brokerages_data"),
+                    f"event.data.data[index].{field}",
+                )
+        with self.assertRaises(FieldTypeError) as captured:
+            parse_live_brokerages_data(native_event_for([dict(GOOD_ROW, code=12)]))
+        error = captured.exception
+        self.assertEqual(error.field_path, "event.data.data[0].code")
+        self.assertEqual((error.expected_kind, error.actual_kind), ("string", "number"))
+
+    def test_native_row_must_be_object(self):
+        with self.assertRaises(FieldTypeError) as captured:
+            parse_live_brokerages_data(native_event_for(["PRIVATE_ROW"]))
+        error = captured.exception
+        self.assertEqual(error.field_path, "event.data.data[0]")
+        self.assertEqual(
+            _safe_field_path(error, "brokerages_data"), "event.data.data[index]",
+        )
+        self.assertIn("event.data.data[0]=string", error.shape_summary)
+        self.assertNotIn("PRIVATE_ROW", str(error) + " ".join(error.shape_summary))
+
+    def test_native_array_row_count_is_bounded(self):
+        parse_live_brokerages_data(native_event_for([GOOD_ROW] * MAX_NATIVE_ARRAY_ROWS))
+        with self.assertRaises(FieldTypeError) as captured:
+            parse_live_brokerages_data(
+                native_event_for([GOOD_ROW] * (MAX_NATIVE_ARRAY_ROWS + 1))
+            )
+        error = captured.exception
+        self.assertEqual(error.reason, "oversize")
+        self.assertEqual(error.field_path, "event.data.data")
+        self.assertIn("event.data.data=oversize", error.shape_summary)
+
+    def test_other_payload_kinds_still_fail_closed(self):
+        for payload, kind in (
+            ({"PRIVATE_KEY": "PRIVATE_VALUE"}, "object"),
+            (12, "number"),
+            (True, "boolean"),
+            (None, None),
+        ):
+            with self.subTest(kind=kind):
+                with self.assertRaises((FieldTypeError, MissingFieldError)) as captured:
+                    parse_live_brokerages_data(native_event_for(payload))
+                error = captured.exception
+                if kind is not None:
+                    self.assertEqual(error.field_path, "event.data.data")
+                    self.assertEqual(error.actual_kind, kind)
+                self.assertNotIn(
+                    "PRIVATE", str(error) + " ".join(error.shape_summary),
+                )
+
+    def test_shape_summary_reports_first_and_first_invalid_row_kinds_only(self):
+        rows = [
+            {"code": "PRIVATE_A", "title": "PRIVATE_T", "short_title": "PRIVATE_S"},
+            {"code": "PRIVATE_B", "name": "PRIVATE_N", "Weird-Key!": "PRIVATE_W",
+             "short_title": 5},
+        ]
+        summary = brokerage_shape_summary(native_event_for(rows))
+        self.assertEqual(summary, (
+            "event.data=object{data:array,results:missing,date:missing}",
+            "event.data.data=array",
+            "event.data.data.length=2",
+            "event.data.data[0]=object{code:string,title:string,short_title:string}",
+            "event.data.data[1]=object{code:string,title:missing,short_title:number}",
+            "event.data.data[1].extra_keys=name:string,other_keys:1",
+        ))
+        self.assertNotIn("PRIVATE", " ".join(summary))
+        self.assertNotIn("Weird", " ".join(summary))
+
+    def test_failing_native_row_attaches_shape_to_error(self):
+        rows = [GOOD_ROW, {"id": 1, "label": "PRIVATE_L"}]
+        with self.assertRaises(MissingFieldError) as captured:
+            parse_live_brokerages_data(native_event_for(rows))
+        summary = captured.exception.shape_summary
+        self.assertIn(
+            "event.data.data[1]=object{code:missing,title:missing,short_title:missing}",
+            summary,
+        )
+        self.assertIn("event.data.data[1].extra_keys=id:number,label:string", summary)
+        self.assertNotIn("PRIVATE", " ".join(summary))
+
+    def test_models_reject_unknown_payload_encoding(self):
+        with self.assertRaises(ValueError):
+            LiveBrokeragesResponse(rows=(), payload_encoding="other")
 
 
 if __name__ == "__main__":
